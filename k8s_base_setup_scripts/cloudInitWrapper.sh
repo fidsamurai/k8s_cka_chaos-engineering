@@ -1,6 +1,6 @@
 #!/bin/bash
 
-set -o pipefail
+set -euo pipefail
 
 countCplane=$1
 countWorker=$2
@@ -30,7 +30,7 @@ for ((i = 1; i <= countCplane; i++)); do
     sudo mkdir -p $cloudInitPath
     sudo tee "$cloudInitPath/user-data" > /dev/null << EOF 
 #cloud-config
-hostname: cplane1
+hostname: cplane-${i}
 manage_etc_hosts: true
 
 users:
@@ -138,7 +138,7 @@ EOF
       -b $diskPath \
       /var/lib/libvirt/fid-k8s/cloudInit/cplane-${i}.qcow2 10G
     echo "Starting with cplane-${i} setup"
-    sudo virt-install -n cplane-${1} --osinfo ubuntu24.04 \
+    sudo virt-install -n cplane-${i} --osinfo ubuntu24.04 \
       --memory 2048 --vcpus 2\
       --disk path=/var/lib/libvirt/fid-k8s/cloudInit/cplane-${i}.qcow2,format=qcow2 \
       -w network=default,model=virtio \
@@ -164,7 +164,7 @@ for ((i = 1; i <= countWorker; i++)); do
     sudo mkdir -p $cloudInitPath
     sudo tee "$cloudInitPath/user-data" > /dev/null << EOF
 #cloud-config
-hostname: worker1
+hostname: worker-${i}
 manage_etc_hosts: true
 
 users:
@@ -272,7 +272,7 @@ EOF
       -b $diskPath \
       /var/lib/libvirt/fid-k8s/cloudInit/worker-${i}.qcow2 10G
     echo "Starting with worker-${i} setup"
-    sudo virt-install -n worker-${1} --osinfo ubuntu24.04 \
+    sudo virt-install -n worker-${i} --osinfo ubuntu24.04 \
       --memory 2048 --vcpus 2\
       --disk path=/var/lib/libvirt/fid-k8s/cloudInit/worker-${i}.qcow2,format=qcow2 \
       -w network=default,model=virtio \
