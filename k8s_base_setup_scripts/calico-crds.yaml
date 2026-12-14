@@ -1,14 +1,5 @@
 # projectcalico.org/v3 and operator.tigera.io/v1 APIs
 ---
-apiVersion: operator.tigera.io/v1
-kind: Installation
-metadata:
-  name: default
-spec:
-  calicoNetwork:
-    ipPools:
-      - cidr: 10.144.0.0/16
----
 # Source: projectcalico.org.v3/templates/admission-policies.yaml
 # This MutatingAdmissionPolicy carries the two IP pool defaults a static CRD default
 # cannot express: blockSize depends on the CIDR family, and allowedUses depends on
