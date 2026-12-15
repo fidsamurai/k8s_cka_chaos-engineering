@@ -23,8 +23,7 @@ for ((i = 1; i <= countCplane; i++)); do
   #Check whether already created previously
   diskPath="/var/lib/libvirt/fid-k8s/ubuntu-24-04-base.img"
   cloudInitPath="/var/lib/libvirt/fid-k8s/cloudInit/cplane-${i}"
-  cloudInitCheck=$(ls -l /var/lib/libvirt/fid-k8s/cloudInit/cplane-${i} | wc -l)
-  if (( $cloudInitCheck == 0 )); then
+  if [[ ! -d "$cloudInitPath" ]]; then
     #Create the cloudInitConfigs in specific 
     echo "Creating cloud-init configs in $cloudInitPath"
     sudo mkdir -p $cloudInitPath
@@ -157,8 +156,7 @@ for ((i = 1; i <= countWorker; i++)); do
   #Check whether already created previously
   diskPath="/var/lib/libvirt/fid-k8s/ubuntu-24-04-base.img"
   cloudInitPath="/var/lib/libvirt/fid-k8s/cloudInit/worker-${i}"
-  cloudInitCheck=$(ls -l /var/lib/libvirt/fid-k8s/cloudInit/worker-${i} | wc -l)
-  if (( $cloudInitCheck == 0 )); then
+  if [[ ! -d "$cloudInitPath" ]]; then
     #Create the cloudInitConfigs in specific 
     echo "Creating cloud-init configs in $cloudInitPath"
     sudo mkdir -p $cloudInitPath
