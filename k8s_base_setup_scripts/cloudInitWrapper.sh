@@ -67,7 +67,7 @@ write_files:
 
       # 2. Install containerd.io from Docker APT repo
       apt-get update
-      apt-get install -y ca-certificates curl gnupg
+      apt-get install -y ca-certificates curl gnupg cri-tools
       install -m 0755 -d /etc/apt/keyrings
 
       curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
@@ -200,7 +200,7 @@ write_files:
 
       # 2. Install containerd.io from Docker APT repo
       apt-get update
-      apt-get install -y ca-certificates curl gnupg
+      apt-get install -y ca-certificates curl gnupg cri-tools
       install -m 0755 -d /etc/apt/keyrings
 
       curl -fsSL https://download.docker.com/linux/ubuntu/gpg \

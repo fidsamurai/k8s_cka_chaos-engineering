@@ -6,8 +6,8 @@ SSH_USER="${SSH_USER:-ubuntu}"
 CPLANE_IP="${CPLANE_IP:-192.168.122.11}"
 WORKER1_IP="${WORKER1_IP:-192.168.122.21}"
 WORKER2_IP="${WORKER2_IP:-192.168.122.22}"
-CPLANE_KEY="${CPLANE_KEY:-$HOME/.ssh/fidCplane}"
-WORKER_KEY="${WORKER_KEY:-$HOME/.ssh/fidWorker}"
+CPLANE_KEY="${CPLANE_KEY:-$HOME/.ssh/fidCplane.pem}"
+WORKER_KEY="${WORKER_KEY:-$HOME/.ssh/fidWorker.pem}"
 SNAPSHOT_NAME="${SNAPSHOT_NAME:-clean-cluster}"
 VMS=("cplane-1" "worker-1" "worker-2")
 
@@ -50,12 +50,33 @@ ensure_clean_ns() {
   ssh_cp "kubectl delete ns ${NS} --ignore-not-found --wait=true >/dev/null 2>&1 || true; kubectl create ns ${NS} >/dev/null"
 }
 
+ensure_vms_running() {
+  local running_vms missing=()
+  running_vms="$(sudo virsh list --state-running --name)"
+
+  for vm in "${VMS[@]}"; do
+    if ! grep -qx "$vm" <<< "$running_vms"; then
+      missing+=("$vm")
+    fi
+  done
+
+  if (( ${#missing[@]} > 0 )); then
+    echo "ERROR: VM(s) not running: ${missing[*]}"
+    exit 1
+  fi
+}
+
 cluster_nodes_ready() {
-  ssh_cp "kubectl get nodes --no-headers | awk 'NF==0 { next } \$2 != \"Ready\" { exit 1 } END { if (NR < 2) exit 1 }'" 2>/dev/null
+  local out
+  out="$(ssh_cp "kubectl get nodes --no-headers")" || return 1
+  awk 'NF==0 { next } { count++ } $2 != "Ready" { exit 1 } END { if (count < 2) exit 1 }' <<< "$out"
 }
 
 verify_baseline() {
-  echo "Checking cluster baseline before fault injection..."
+  echo "Checking KVM VMs..."
+  ensure_vms_running
+
+  echo "Checking Kubernetes nodes..."
   if ! cluster_nodes_ready; then
     echo "ERROR: Cluster is not healthy. Run '$0 reset' to revert KVM snapshots first."
     exit 1
@@ -280,7 +301,7 @@ EOF
 
 inject_8() {
   ensure_clean_ns
-  ssh_cp "kubectl cordon worker-1 >/dev/null && kubectl taint nodes worker-2 maintenance=true:NoSchedule --overwrite >/dev/null"
+  ssh_cp "kubectl cordon worker1 >/dev/null && kubectl taint nodes worker-2 maintenance=true:NoSchedule --overwrite >/dev/null"
   ssh_cp "kubectl -n ${NS} create deployment ha-web --image=nginx:alpine --replicas=2 >/dev/null"
 }
 
@@ -297,23 +318,23 @@ print_ticket() {
     1)
       cat <<'EOF'
 Domain:   Troubleshooting (Control Plane)
-Target:   cplane-1 (192.168.122.11)
-Ticket:   kubectl commands fail on cplane-1. Restore the control plane
+Target:   cplane1 (192.168.122.11)
+Ticket:   kubectl commands fail on cplane1. Restore the control plane
           so all nodes report Ready and the API server responds cleanly.
 EOF
       ;;
     2)
       cat <<'EOF'
 Domain:   Troubleshooting (Worker Node)
-Target:   worker-1 (192.168.122.21)
-Ticket:   worker-1 is losing contact with the control plane (NotReady).
-          Restore worker-1 to Ready and ensure kubelet starts on boot.
+Target:   worker1 (192.168.122.21)
+Ticket:   worker1 is losing contact with the control plane (NotReady).
+          Restore worker1 to Ready and ensure kubelet starts on boot.
 EOF
       ;;
     3)
       cat <<'EOF'
 Domain:   Troubleshooting (Control Plane Scheduling)
-Target:   cplane-1 / namespace: cka-sim
+Target:   cplane1 / namespace: cka-sim
 Ticket:   Deployment 'web-check' in namespace 'cka-sim' is stuck in Pending.
           Fix the cluster issue so 'web-check' reaches 1/1 Ready.
 EOF
@@ -357,7 +378,7 @@ EOF
     8)
       cat <<'EOF'
 Domain:   Cluster Maintenance & Scheduling
-Target:   worker-1, worker-2 / namespace: cka-sim
+Target:   worker1, worker-2 / namespace: cka-sim
 Ticket:   Deployment 'ha-web' in namespace 'cka-sim' cannot schedule its
           2 replicas. Remove node maintenance blocks on both workers so
           'ha-web' runs with 2/2 Ready replicas.
@@ -378,14 +399,14 @@ EOF
 
 print_hint() {
   case "$1" in
-    1) echo "Hint: Inspect containerd on cplane-1 with 'sudo crictl ps -a' and 'sudo crictl logs <id>', then check /etc/kubernetes/manifests/." ;;
-    2) echo "Hint: On worker-1, run 'systemctl is-enabled kubelet' and 'sudo journalctl -u kubelet -n 30 --no-pager'." ;;
-    3) echo "Hint: Check 'kubectl get pods -n kube-system' and inspect /etc/kubernetes/manifests/kube-scheduler.yaml on cplane-1." ;;
+    1) echo "Hint: Inspect containerd on cplane1 with 'sudo crictl ps -a' and 'sudo crictl logs <id>', then check /etc/kubernetes/manifests/." ;;
+    2) echo "Hint: On worker1, run 'systemctl is-enabled kubelet' and 'sudo journalctl -u kubelet -n 30 --no-pager'." ;;
+    3) echo "Hint: Check 'kubectl get pods -n kube-system' and inspect /etc/kubernetes/manifests/kube-scheduler.yaml on cplane1." ;;
     4) echo "Hint: Run 'kubectl -n cka-sim get endpoints api-svc' and compare Service selector/targetPort against Deployment labels/containerPort." ;;
     5) echo "Hint: Run 'kubectl -n cka-sim describe netpol allow-frontend' and compare podSelector labels + ports against 'frontend' and 'backend'." ;;
     6) echo "Hint: Check apiGroups/verbs on Role 'pod-reader' and subjects[0].name on RoleBinding 'ops-auditor-binding'." ;;
     7) echo "Hint: Compare 'kubectl get pv sim-pv -o yaml' and 'kubectl -n cka-sim get pvc sim-pvc -o yaml'. Most PVC spec fields are immutable." ;;
-    8) echo "Hint: Run 'kubectl get nodes' and 'kubectl describe nodes worker-1 worker-2 | grep -E \"Taints|Unschedulable\"'." ;;
+    8) echo "Hint: Run 'kubectl get nodes' and 'kubectl describe nodes worker1 worker-2 | grep -E \"Taints|Unschedulable\"'." ;;
   esac
 }
 
@@ -397,11 +418,11 @@ print_answer() {
 Root Cause:
   /etc/kubernetes/manifests/kube-apiserver.yaml pointed --etcd-servers to port 2389 instead of 2379.
 
-Diagnostics (on cplane-1):
+Diagnostics (on cplane1):
   sudo crictl ps -a | grep kube-apiserver
   sudo crictl logs <exited-container-id>
 
-Fix (on cplane-1):
+Fix (on cplane1):
   sudo sed -i 's|127.0.0.1:2389|127.0.0.1:2379|' /etc/kubernetes/manifests/kube-apiserver.yaml
   # kubelet auto-restarts static pods within 10-20s
   kubectl get nodes
@@ -410,13 +431,13 @@ EOF
     2)
       cat <<'EOF'
 Root Cause:
-  On worker-1, /etc/kubernetes/kubelet.conf pointed to port 6444 instead of 6443, and kubelet was disabled.
+  On worker1, /etc/kubernetes/kubelet.conf pointed to port 6444 instead of 6443, and kubelet was disabled.
 
-Diagnostics (on worker-1):
+Diagnostics (on worker1):
   sudo systemctl status kubelet
   sudo journalctl -u kubelet -n 30 --no-pager
 
-Fix (on worker-1):
+Fix (on worker1):
   sudo sed -i 's|:6444|:6443|' /etc/kubernetes/kubelet.conf
   sudo systemctl enable --now kubelet
   sudo systemctl restart kubelet
@@ -427,11 +448,11 @@ EOF
 Root Cause:
   /etc/kubernetes/manifests/kube-scheduler.yaml had a typo ('kube-schedulerr').
 
-Diagnostics (on cplane-1):
+Diagnostics (on cplane1):
   kubectl get pods -n kube-system
-  kubectl describe pod -n kube-system kube-scheduler-cplane-1
+  kubectl describe pod -n kube-system kube-scheduler-cplane1
 
-Fix (on cplane-1):
+Fix (on cplane1):
   sudo sed -i 's|kube-schedulerr|kube-scheduler|' /etc/kubernetes/manifests/kube-scheduler.yaml
   kubectl -n cka-sim get pods -w
 EOF
@@ -492,14 +513,14 @@ EOF
     8)
       cat <<'EOF'
 Root Cause:
-  worker-1 was cordoned (SchedulingDisabled) and worker-2 had taint 'maintenance=true:NoSchedule'.
+  worker1 was cordoned (SchedulingDisabled) and worker-2 had taint 'maintenance=true:NoSchedule'.
 
 Diagnostics:
   kubectl get nodes
   kubectl describe node worker-2 | grep Taints
 
 Fix:
-  kubectl uncordon worker-1
+  kubectl uncordon worker1
   kubectl taint nodes worker-2 maintenance=true:NoSchedule-
   kubectl -n cka-sim get deploy ha-web
 EOF
@@ -529,11 +550,11 @@ grade_scenario() {
       local enabled ready conf_ok
       enabled="$(ssh_w1 "systemctl is-enabled kubelet 2>/dev/null || true")"
       conf_ok="$(ssh_w1 "sudo grep -q ':6443' /etc/kubernetes/kubelet.conf && echo yes || echo no")"
-      ready="$(ssh_cp "kubectl get node worker-1 -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}' 2>/dev/null || true")"
+      ready="$(ssh_cp "kubectl get node worker1 -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}' 2>/dev/null || true")"
       if [[ "$enabled" == "enabled" && "$conf_ok" == "yes" && "$ready" == "True" ]]; then
         pass=1
       else
-        echo "FAIL: worker-1 Ready='${ready:-unknown}', kubelet enabled='${enabled:-unknown}', kubelet.conf port 6443='${conf_ok}'."
+        echo "FAIL: worker1 Ready='${ready:-unknown}', kubelet enabled='${enabled:-unknown}', kubelet.conf port 6443='${conf_ok}'."
       fi
       ;;
     3)
@@ -592,12 +613,12 @@ grade_scenario() {
     8)
       local avail w1_unsched w2_taint
       avail="$(ssh_cp "kubectl -n ${NS} get deploy ha-web -o jsonpath='{.status.availableReplicas}' 2>/dev/null || true")"
-      w1_unsched="$(ssh_cp "kubectl get node worker-1 -o jsonpath='{.spec.unschedulable}' 2>/dev/null || true")"
+      w1_unsched="$(ssh_cp "kubectl get node worker1 -o jsonpath='{.spec.unschedulable}' 2>/dev/null || true")"
       w2_taint="$(ssh_cp "kubectl get node worker-2 -o jsonpath='{.spec.taints[?(@.key==\"maintenance\")].key}' 2>/dev/null || true")"
       if [[ "$avail" == "2" && "$w1_unsched" != "true" && -z "$w2_taint" ]]; then
         pass=1
       else
-        echo "FAIL: ha-web available='${avail:-0}' (want 2), worker-1 unschedulable='${w1_unsched:-false}', worker-2 maintenance taint='${w2_taint:-none}'."
+        echo "FAIL: ha-web available='${avail:-0}' (want 2), worker1 unschedulable='${w1_unsched:-false}', worker-2 maintenance taint='${w2_taint:-none}'."
       fi
       ;;
   esac
