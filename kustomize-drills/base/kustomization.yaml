@@ -1,0 +1,6 @@
+configMapGenerator:
+- name: app-config
+  files:
+  - app-config.properties
+resources:
+- ../base  
